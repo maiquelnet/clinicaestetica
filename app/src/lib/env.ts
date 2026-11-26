@@ -14,6 +14,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 const metaAppId = String(import.meta.env.VITE_META_APP_ID || '').trim()
 const metaEmbeddedSignupConfigId = String(import.meta.env.VITE_META_EMBEDDED_SIGNUP_CONFIG_ID || '').trim()
+const metaCloudApiSignupConfigId = String(import.meta.env.VITE_META_CLOUD_API_SIGNUP_CONFIG_ID || '').trim()
 const metaGraphVersion = String(import.meta.env.VITE_META_GRAPH_VERSION || 'v23.0').trim()
 const environment = resolveAppEnvironment()
 
@@ -33,5 +34,6 @@ export const appEnv = {
   supabaseUrl,
   metaAppId,
   metaEmbeddedSignupConfigId,
+  metaCloudApiSignupConfigId,
   metaGraphVersion,
 } as const

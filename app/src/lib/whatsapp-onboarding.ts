@@ -1,6 +1,8 @@
 import { appEnv } from './env'
 import { supabase } from './supabase'
 
+export type WhatsAppSignupMode = 'coexistence' | 'cloud-api'
+
 type FacebookLoginResponse = {
   status?: string
   authResponse?: { code?: string }
@@ -20,6 +22,7 @@ type SignupSessionInfo = {
 export type WhatsAppOnboardingStatus = {
   configured: boolean
   serverConfigured: boolean
+  cloudApiOnboardingSupported?: boolean
   missingServerSecrets: string[]
   integration: {
     appId: string
@@ -36,7 +39,7 @@ export type WhatsAppOnboardingStatus = {
 
 export type WhatsAppOnboardingResult = {
   connected: true
-  coexistenceEnabled: true
+  coexistenceEnabled: boolean
   appId: string
   wabaId: string
   phoneNumberId: string
@@ -142,10 +145,15 @@ async function invoke<T>(action: string, clinicId: string, body: Record<string, 
 export const getWhatsAppOnboardingStatus = (clinicId: string) =>
   invoke<WhatsAppOnboardingStatus>('status', clinicId)
 
-export const preloadWhatsAppCoexistenceSignup = () => loadFacebookSdk().then(() => undefined)
+export const preloadWhatsAppSignup = () => loadFacebookSdk().then(() => undefined)
 
-export async function launchWhatsAppCoexistenceSignup() {
-  if (!appEnv.metaEmbeddedSignupConfigId) throw new Error('Configure VITE_META_EMBEDDED_SIGNUP_CONFIG_ID para habilitar a configuração Meta.')
+export const getWhatsAppSignupConfigId = (mode: WhatsAppSignupMode) =>
+  mode === 'coexistence' ? appEnv.metaEmbeddedSignupConfigId : appEnv.metaCloudApiSignupConfigId
+
+export async function launchWhatsAppSignup(mode: WhatsAppSignupMode) {
+  const configId = getWhatsAppSignupConfigId(mode)
+  if (!configId) throw new Error('Esta opção de cadastro ainda não está disponível neste ambiente.')
+  const expectedEvent = mode === 'coexistence' ? 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' : 'FINISH'
   // O SDK é pré-carregado ao abrir a tela para que FB.login continue dentro
   // do gesto do usuário e o navegador não bloqueie a janela da Meta.
   const facebook = window.FB || await loadFacebookSdk()
@@ -153,7 +161,6 @@ export async function launchWhatsAppCoexistenceSignup() {
   return new Promise<{ code: string; sessionInfo: SignupSessionInfo; sessionEvent: string }>((resolve, reject) => {
     let code = ''
     let sessionInfo: SignupSessionInfo | null = null
-    let sessionEvent = ''
     let settled = false
     const timeout = window.setTimeout(() => finish(new Error('O Embedded Signup não retornou os dados de sessão a tempo.')), 120_000)
 
@@ -172,7 +179,7 @@ export async function launchWhatsAppCoexistenceSignup() {
       if (!code || !sessionInfo?.waba_id || !sessionInfo.phone_number_id) return
       settled = true
       cleanup()
-      resolve({ code, sessionInfo, sessionEvent: sessionEvent || 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' })
+      resolve({ code, sessionInfo, sessionEvent: expectedEvent })
     }
     const onMessage = (event: MessageEvent) => {
       const message = parseSignupMessage(event)
@@ -185,7 +192,11 @@ export async function launchWhatsAppCoexistenceSignup() {
         finish(new Error(String(message.data.error_message || 'A Meta informou um erro no Embedded Signup.')))
         return
       }
-      sessionEvent = message.event || sessionEvent
+      if (!message.event.startsWith('FINISH')) return
+      if (message.event !== expectedEvent || !message.data.waba_id || !message.data.phone_number_id) {
+        finish(new Error('A Meta não retornou um número válido para o modo escolhido. Confira o número e tente novamente.'))
+        return
+      }
       sessionInfo = message.data
       finish()
     }
@@ -200,20 +211,21 @@ export async function launchWhatsAppCoexistenceSignup() {
       }
       if (response.status !== 'connected') finish(new Error('A autorização do Embedded Signup foi cancelada ou não retornou um código.'))
     }, {
-      config_id: appEnv.metaEmbeddedSignupConfigId,
+      config_id: configId,
       response_type: 'code',
       override_default_response_type: true,
       extras: {
         version: 'v4',
-        featureType: 'whatsapp_business_app_onboarding',
+        setup: {},
+        ...(mode === 'coexistence' ? { featureType: 'whatsapp_business_app_onboarding' } : {}),
         sessionInfoVersion: '3',
       },
     })
   })
 }
 
-export const completeWhatsAppCoexistenceSignup = (
+export const completeWhatsAppSignup = (
   clinicId: string,
-  input: { code: string; sessionInfo: SignupSessionInfo; sessionEvent: string },
+  input: { mode: WhatsAppSignupMode; code: string; sessionInfo: SignupSessionInfo; sessionEvent: string; pin?: string },
 ) => invoke<WhatsAppOnboardingResult>('complete', clinicId, input)
 

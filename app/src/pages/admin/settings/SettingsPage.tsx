@@ -9,7 +9,7 @@ import { appEnv } from '../../../lib/env'
 import { connectGoogleCalendar, getGoogleCalendarStatus, requestGoogleCalendarSync } from '../../../lib/google-calendar'
 import { getWhatsAppStatus, sendWhatsAppTest } from '../../../lib/whatsapp'
 import { getWhatsAppReviewStatus, sendWhatsAppReviewTest } from '../../../lib/whatsapp-review'
-import { completeWhatsAppCoexistenceSignup, getWhatsAppOnboardingStatus, launchWhatsAppCoexistenceSignup, preloadWhatsAppCoexistenceSignup } from '../../../lib/whatsapp-onboarding'
+import { completeWhatsAppSignup, getWhatsAppOnboardingStatus, getWhatsAppSignupConfigId, launchWhatsAppSignup, preloadWhatsAppSignup, type WhatsAppSignupMode } from '../../../lib/whatsapp-onboarding'
 import { clean } from '../shared/utils'
 export function SettingsPage() {
   const { activeClinic, activeClinicId } = useClinic()
@@ -43,20 +43,33 @@ export function SettingsPage() {
     queryFn: () => getWhatsAppOnboardingStatus(activeClinicId!),
     refetchInterval: 60_000,
   })
+  const [selectedSignupMode, setSelectedSignupMode] = useState<WhatsAppSignupMode>('coexistence')
+  const [registrationPin, setRegistrationPin] = useState('')
+  const onboarding = whatsappOnboardingStatus.data
+  const connectedWhatsApp = onboarding?.integration?.active ? onboarding.integration : null
+  const signupMode = connectedWhatsApp
+    ? (connectedWhatsApp.coexistenceEnabled ? 'coexistence' : 'cloud-api')
+    : selectedSignupMode
+  const signupAvailable = Boolean(appEnv.metaAppId && getWhatsAppSignupConfigId(signupMode)) &&
+    (signupMode === 'coexistence' || onboarding?.cloudApiOnboardingSupported === true)
   const connectWhatsApp = useMutation({
-    mutationFn: async () => {
-      const signup = await launchWhatsAppCoexistenceSignup()
-      return completeWhatsAppCoexistenceSignup(activeClinicId!, signup)
+    mutationFn: async ({ clinicId, mode }: { clinicId: string; mode: WhatsAppSignupMode }) => {
+      const pin = mode === 'cloud-api' ? registrationPin : undefined
+      setRegistrationPin('')
+      const signup = await launchWhatsAppSignup(mode)
+      return completeWhatsAppSignup(clinicId, { ...signup, mode, ...(pin ? { pin } : {}) })
     },
-    onSuccess: () => {
-      void whatsappOnboardingStatus.refetch()
-      void whatsappStatus.refetch()
+    onSuccess: (_result, { clinicId }) => {
+      void queryClient.invalidateQueries({ queryKey: ['whatsapp-onboarding-status', clinicId] })
+      void queryClient.invalidateQueries({ queryKey: ['whatsapp-status', clinicId] })
     },
   })
+  const currentWhatsAppAttempt = connectWhatsApp.variables?.clinicId === activeClinicId ? connectWhatsApp : null
   useEffect(() => {
-    if (!appEnv.isProduction || !appEnv.metaAppId || !appEnv.metaEmbeddedSignupConfigId) return
-    void preloadWhatsAppCoexistenceSignup().catch(() => undefined)
+    if (!appEnv.isProduction || !appEnv.metaAppId || (!appEnv.metaEmbeddedSignupConfigId && !appEnv.metaCloudApiSignupConfigId)) return
+    void preloadWhatsAppSignup().catch(() => undefined)
   }, [])
+  useEffect(() => setRegistrationPin(''), [activeClinicId])
   const reviewStatus = useQuery({
     queryKey: ['whatsapp-review-status', activeClinicId],
     enabled: Boolean(activeClinicId) && appEnv.isPreview,
@@ -238,55 +251,90 @@ export function SettingsPage() {
       {appEnv.isProduction ? <section className="panel form-panel">
         <PageHeader
           eyebrow="Integração"
-          title="Coexistência com o WhatsApp Business"
-          description="Conecte o mesmo número usado no app WhatsApp Business à Cloud API, mantendo o uso no celular."
+          title="Conectar WhatsApp Business"
+          description="Escolha como a clínica vai usar o WhatsApp. A conexão deve ser feita pelo proprietário ou administrador."
         />
-        <div className="form-alert">
-          O fluxo só deve ser concluído pelo proprietário ou administrador da clínica. A Meta precisa mostrar a opção de conectar um número já usado no WhatsApp Business; não escolha o fluxo de migração de um número novo.
-        </div>
-        {whatsappOnboardingStatus.isLoading ? <p>Verificando conexão de coexistência...</p> : null}
-        {whatsappOnboardingStatus.data ? (
+        {whatsappOnboardingStatus.isLoading ? <p role="status">Verificando conexão do WhatsApp...</p> : null}
+        {onboarding ? (
           <div className="record-meta">
-            <span className={`badge ${whatsappOnboardingStatus.data.configured && whatsappOnboardingStatus.data.integration?.coexistenceEnabled ? 'success' : 'warning'}`}>
-              {whatsappOnboardingStatus.data.configured && whatsappOnboardingStatus.data.integration?.coexistenceEnabled ? 'Conectado em coexistência' : 'Ainda não conectado'}
+            <span className={`badge ${connectedWhatsApp ? 'success' : 'warning'}`}>
+              {connectedWhatsApp ? (connectedWhatsApp.coexistenceEnabled ? 'Conectado em coexistência' : 'Conectado com número dedicado') : 'Ainda não conectado'}
             </span>
-            {whatsappOnboardingStatus.data.integration ? <>
-              <span>Número: {whatsappOnboardingStatus.data.integration.displayPhoneNumber || whatsappOnboardingStatus.data.integration.phoneNumberId}</span>
-              <span>WABA: {whatsappOnboardingStatus.data.integration.wabaId}</span>
-              <span>App: {whatsappOnboardingStatus.data.integration.appId}</span>
-              {whatsappOnboardingStatus.data.integration.accessTokenExpiresAt ? <span>Token válido até {new Date(whatsappOnboardingStatus.data.integration.accessTokenExpiresAt).toLocaleString('pt-BR')}</span> : null}
+            {connectedWhatsApp ? <>
+              <span>Número: {connectedWhatsApp.displayPhoneNumber || connectedWhatsApp.phoneNumberId}</span>
+              <span>WABA: {connectedWhatsApp.wabaId}</span>
+              <span>App: {connectedWhatsApp.appId}</span>
+              {connectedWhatsApp.accessTokenExpiresAt ? <span>Token válido até {new Date(connectedWhatsApp.accessTokenExpiresAt).toLocaleString('pt-BR')}</span> : null}
             </> : null}
           </div>
         ) : null}
-        {!appEnv.metaAppId || !appEnv.metaEmbeddedSignupConfigId ? (
+        {!signupAvailable && onboarding ? (
+          <div className="form-alert">O cadastro neste modo ainda não está disponível neste ambiente.</div>
+        ) : null}
+        {onboarding?.missingServerSecrets.length ? (
           <div className="form-alert">
-            Configure as variáveis públicas VITE_META_APP_ID e VITE_META_EMBEDDED_SIGNUP_CONFIG_ID no build do site antes de iniciar o fluxo.
+            O backend ainda precisa dos Secrets: {onboarding.missingServerSecrets.join(', ')}. Os valores não devem ser colocados no site.
           </div>
         ) : null}
-        {whatsappOnboardingStatus.data?.missingServerSecrets.length ? (
-          <div className="form-alert">
-            O backend ainda precisa dos Secrets: {whatsappOnboardingStatus.data.missingServerSecrets.join(', ')}. Os valores não devem ser colocados no site.
+        <form className="form-panel" onSubmit={(event) => {
+          event.preventDefault()
+          if (!activeClinicId || !signupAvailable || !onboarding?.serverConfigured || connectWhatsApp.isPending) return
+          connectWhatsApp.mutate({ clinicId: activeClinicId, mode: signupMode })
+        }}>
+          <label>
+            Tipo de conexão
+            <select
+              value={signupMode}
+              disabled={Boolean(connectedWhatsApp) || connectWhatsApp.isPending}
+              aria-describedby="whatsapp-signup-mode-help"
+              onChange={(event) => {
+                setSelectedSignupMode(event.target.value === 'cloud-api' ? 'cloud-api' : 'coexistence')
+                setRegistrationPin('')
+                connectWhatsApp.reset()
+              }}
+            >
+              <option value="coexistence">Manter número atual (coexistência)</option>
+              <option value="cloud-api">Conectar número novo (dedicado)</option>
+            </select>
+          </label>
+          <small id="whatsapp-signup-mode-help">
+            {signupMode === 'coexistence'
+              ? 'Use no sistema o mesmo número do app WhatsApp Business e continue atendendo pelo celular.'
+              : 'Conecte um número exclusivo para o sistema. O número atual da clínica pode continuar no celular.'}
+            {connectedWhatsApp ? ' Para trocar o número ou o modo, solicite suporte.' : ''}
+          </small>
+          {signupMode === 'cloud-api' && signupAvailable ? <label>
+            PIN de verificação em duas etapas
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              required={!connectedWhatsApp}
+              disabled={connectWhatsApp.isPending}
+              value={registrationPin}
+              aria-describedby="whatsapp-pin-help"
+              onChange={(event) => setRegistrationPin(event.target.value)}
+            />
+            <small id="whatsapp-pin-help">Use o PIN de seis dígitos do número, se já existir, ou defina um para registrar o número novo.</small>
+          </label> : null}
+          <div className="form-actions">
+            <button
+              className="primary-button"
+              type="submit"
+              disabled={!activeClinicId || !signupAvailable || !onboarding?.serverConfigured || connectWhatsApp.isPending}
+            >
+              {connectWhatsApp.isPending ? <RefreshCw size={16} /> : <Link2 size={16} />}
+              {connectWhatsApp.isPending ? 'Conectando...' : connectedWhatsApp ? 'Reconectar número' : 'Configurar na Meta'}
+            </button>
+            <button className="ghost-button" type="button" onClick={() => void whatsappOnboardingStatus.refetch()}>
+              <MessageCircle size={16} /> Atualizar conexão
+            </button>
           </div>
-        ) : null}
-        <div className="form-actions">
-          <button
-            className="primary-button"
-            type="button"
-            disabled={!activeClinicId || !appEnv.metaAppId || !appEnv.metaEmbeddedSignupConfigId || !whatsappOnboardingStatus.data?.serverConfigured || connectWhatsApp.isPending}
-            onClick={() => connectWhatsApp.mutate()}
-          >
-            {connectWhatsApp.isPending ? <RefreshCw size={16} /> : <Link2 size={16} />}
-            {connectWhatsApp.isPending ? 'Conectando...' : whatsappOnboardingStatus.data?.configured ? 'Reconectar coexistência' : 'Conectar WhatsApp Business'}
-          </button>
-          <button className="ghost-button" type="button" onClick={() => void whatsappOnboardingStatus.refetch()}>
-            <MessageCircle size={16} /> Atualizar conexão
-          </button>
-        </div>
-        <small>
-          Depois do vínculo, mantenha o app WhatsApp Business atualizado e confirme o webhook no WhatsApp Manager. Grupos, chamadas e alguns recursos do app não são sincronizados pela Cloud API; desconectar deve ser feito pelo próprio app WhatsApp Business.
-        </small>
-        {connectWhatsApp.isSuccess ? <div className="form-success">Número conectado. Antes de ativar automações, confirme um evento recebido no webhook e valide um modelo aprovado pela Meta.</div> : null}
-        {connectWhatsApp.error || whatsappOnboardingStatus.error ? <div className="form-alert">{(connectWhatsApp.error || whatsappOnboardingStatus.error)?.message}</div> : null}
+        </form>
+        {currentWhatsAppAttempt?.isSuccess ? <div role="status" className="form-success">Número conectado. Antes de ativar automações, confirme um evento recebido no webhook e valide um modelo aprovado pela Meta.</div> : null}
+        {currentWhatsAppAttempt?.error || whatsappOnboardingStatus.error ? <div role="alert" className="form-alert">{(currentWhatsAppAttempt?.error || whatsappOnboardingStatus.error)?.message}</div> : null}
       </section> : null}
       {appEnv.isPreview ? (
         <section className="panel form-panel">

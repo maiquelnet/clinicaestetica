@@ -144,7 +144,7 @@ Operações multi-registro usam RPCs transacionais, como salvar agendamento, ser
 5. A Meta recebe o template aprovado; o WAMID e os status posteriores vão para fila/logs.
 6. O Supabase Cron aciona o processamento a cada cinco minutos usando `pg_net` e Secrets do Vault.
 
-O onboarding da clínica usa a Edge Function `whatsapp-onboarding`: o browser abre o Embedded Signup v4 em modo de coexistência, mas somente o backend troca o código e grava o token no Vault. A função valida WABA + Phone Number ID e assina o app aos webhooks antes de ativar a integração. O detalhe operacional está em [WhatsApp coexistência](./whatsapp-coexistencia.md).
+O onboarding da clínica usa a Edge Function `whatsapp-onboarding`. O navegador abre o Embedded Signup v4 em modo de coexistência ou com número dedicado. O backend troca o código, verifica WABA, Phone Number ID e o estado do número na Meta. Registra números dedicados quando necessário, assina o app aos webhooks e grava as credenciais no Vault com o modo da integração. O detalhe operacional está em [WhatsApp Business](./whatsapp-coexistencia.md).
 
 ### Disponibilidade comercial semanal
 

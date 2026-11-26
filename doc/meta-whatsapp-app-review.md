@@ -122,6 +122,6 @@ O vídeo só deve ser gravado depois de o painel Preview mostrar o App ID/WABA/r
 
 ## 9. Embedded Signup e coexistência
 
-O frontend local abre o Embedded Signup v4 com `featureType=whatsapp_business_app_onboarding`, recebe o código temporário e os dados de sessão, e chama `whatsapp-onboarding`. Essa Edge Function troca o código somente no servidor, valida que o `phone_number_id` pertence à WABA retornada, assina o app aos webhooks e grava o token no Vault por clínica. Ela não chama `/register` nem desregistra o número, para não converter o fluxo em Cloud API exclusiva.
+No modo de coexistência, o frontend abre o Embedded Signup v4 com `featureType=whatsapp_business_app_onboarding`. A Edge Function troca o código no servidor, valida que o número pertence à WABA e confirma que ele está no app WhatsApp Business e na Cloud API. Ela assina o app aos webhooks e grava o token no Vault por clínica. A chamada de registro é reservada ao fluxo dedicado, disponível no código local desde 2026-11-24. A implementação não substitui a aprovação e a validação externa de cada fluxo.
 
 Os identificadores públicos fornecidos para esta configuração são App ID `1637078911202031` e Configuration ID `1428537329377840`; a relação com o WABA/número real ainda precisa ser confirmada na Meta. Consulte [WhatsApp coexistência](./whatsapp-coexistencia.md) para a sequência, Secrets, migration e pendências.

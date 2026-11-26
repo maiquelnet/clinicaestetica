@@ -253,13 +253,14 @@ URL do projeto Supabase:
 https://xucttzuthznqwlhushmg.supabase.co/functions/v1/whatsapp-onboarding
 ```
 
-Exige JWT e papel `proprietario`/`administrador` da clínica. O action `status` retorna apenas IDs e estado não sensível. O action `complete` recebe o código temporário do Embedded Signup e os dados de sessão, troca o código com a Meta, confirma que o Phone Number ID pertence à WABA, assina o app aos webhooks e grava o token no Vault por RPC. A função não registra/desregistra o número por uma chamada genérica, para preservar o fluxo de coexistência.
+Exige JWT e papel `proprietario`/`administrador` da clínica. A ação `status` retorna IDs, o estado da integração e `cloudApiOnboardingSupported` para indicar que a Edge Function suporta o modo dedicado. A ação `complete` recebe o código temporário e os dados da sessão do Embedded Signup, valida o modo com a Meta, assina o app aos webhooks e grava o token no Vault por RPC.
 
 ```json
 {
   "action": "complete",
   "clinicId": "<uuid>",
   "code": "<codigo_temporario>",
+  "mode": "coexistence",
   "wabaId": "<waba_id>",
   "phoneNumberId": "<phone_number_id>",
   "sessionInfo": { "waba_id": "<waba_id>", "phone_number_id": "<phone_number_id>" },
@@ -267,7 +268,9 @@ Exige JWT e papel `proprietario`/`administrador` da clínica. O action `status` 
 }
 ```
 
-O frontend nunca envia App Secret ou token de acesso. `META_APP_ID`, `META_APP_SECRET` e `META_WEBHOOK_VERIFY_TOKEN` são Secrets da Edge Function; `VITE_META_APP_ID` e `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID` são apenas identificadores públicos do build.
+Para um número dedicado, envie `mode=cloud-api` e `sessionEvent=FINISH`. Se o número ainda precisar de registro, `pin` deve ser uma string de seis dígitos. O PIN é usado apenas na chamada à Meta. Em coexistência, o registro é dispensado. Para clientes anteriores, a ausência de `mode` é aceita com o evento de conclusão de coexistência.
+
+O frontend nunca envia App Secret ou token de acesso da Meta. `META_APP_ID`, `META_APP_SECRET` e `META_WEBHOOK_VERIFY_TOKEN` são Secrets da Edge Function. `VITE_META_APP_ID`, `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID` e `VITE_META_CLOUD_API_SIGNUP_CONFIG_ID` são identificadores públicos do build.
 
 ## OpenAPI
 

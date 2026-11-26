@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { ensurePhoneReady, readSignupMode } from './mode.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -15,7 +16,9 @@ type SessionInfo = {
 type PhoneNumber = {
   id?: string
   display_phone_number?: string
-  verified_name?: string
+  is_on_biz_app?: boolean
+  platform_type?: string
+  status?: string
 }
 type IntegrationStatus = {
   clinic_id: string
@@ -137,6 +140,7 @@ async function getOnboardingStatus(admin: SupabaseClient, clinicId: string) {
   return {
     configured: Boolean(row?.active),
     serverConfigured: requiredServerSecrets().length === 0,
+    cloudApiOnboardingSupported: true,
     missingServerSecrets: requiredServerSecrets(),
     integration: row ? {
       appId: row.app_id,
@@ -169,6 +173,8 @@ Deno.serve(async (request) => {
     phoneNumberId?: string
     sessionInfo?: SessionInfo
     sessionEvent?: string
+    mode?: unknown
+    pin?: unknown
   }
   const action = body.action
   if (!action || !['status', 'complete'].includes(action)) return json({ error: 'Ação de onboarding inválida.' }, 400)
@@ -183,6 +189,8 @@ Deno.serve(async (request) => {
     if (missingSecrets.length) return json({ error: `Configure os Secrets da Edge Function: ${missingSecrets.join(', ')}.` }, 503)
     const code = body.code?.trim()
     if (!code) throw new Error('O código temporário da Meta não foi recebido.')
+    const mode = readSignupMode(body.mode, body.sessionEvent)
+    const coexistenceEnabled = mode === 'coexistence'
 
     const appId = env('META_APP_ID')
     const appSecret = env('META_APP_SECRET')
@@ -192,12 +200,34 @@ Deno.serve(async (request) => {
     const phoneNumberId = normalizeId(body.phoneNumberId || sessionInfo.phone_number_id, 'Phone Number ID')
     const exchanged = await exchangeCode(code, appId, appSecret)
 
+    const { integration } = await getOnboardingStatus(admin, body.clinicId)
+    if (integration?.active && (
+      integration.phoneNumberId !== phoneNumberId || integration.wabaId !== wabaId ||
+      integration.coexistenceEnabled !== coexistenceEnabled
+    )) {
+      throw new Error('Já existe um número ativo nesta clínica. Para trocar o número ou o modo, solicite suporte.')
+    }
+
     const phoneListing = await graphRequest<{ data?: PhoneNumber[] }>(
-      `/${encodeURIComponent(wabaId)}/phone_numbers?fields=id,display_phone_number,verified_name&limit=100`,
+      `/${encodeURIComponent(wabaId)}/phone_numbers?fields=id,display_phone_number&limit=100`,
       exchanged.accessToken,
     )
     const phone = (phoneListing.data || []).find((item) => item.id === phoneNumberId)
     if (!phone) throw new Error('A Meta não confirmou que o Phone Number ID pertence ao WABA retornado pelo Embedded Signup.')
+
+    const phoneState = await graphRequest<PhoneNumber>(
+      `/${phoneNumberId}?fields=is_on_biz_app,platform_type,status`,
+      exchanged.accessToken,
+    )
+    await ensurePhoneReady(mode, phoneState, body.pin, async (pin) => {
+      const registration = await graphRequest<{ success?: boolean }>(`/${phoneNumberId}/register`, exchanged.accessToken, {
+        method: 'POST',
+        body: JSON.stringify({ messaging_product: 'whatsapp', pin }),
+      }).catch(() => null)
+      if (registration?.success !== true) {
+        throw new Error('A Meta não confirmou o registro do número. Confira o PIN de duas etapas e o estado do número no WhatsApp Manager.')
+      }
+    })
 
     const subscription = await graphRequest<{ success?: boolean }>(
       `/${encodeURIComponent(wabaId)}/subscribed_apps`,
@@ -215,8 +245,8 @@ Deno.serve(async (request) => {
       p_access_token: exchanged.accessToken,
       p_app_secret: appSecret,
       p_verify_token: verifyToken,
-      p_coexistence_enabled: true,
-      p_onboarding_event: body.sessionEvent || 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING',
+      p_coexistence_enabled: coexistenceEnabled,
+      p_onboarding_event: body.sessionEvent,
       p_access_token_expires_at: exchanged.expiresAt,
     })
     if (error) throw new Error(`A conexão Meta foi validada, mas não pôde ser persistida com segurança: ${error.message}`)
@@ -224,12 +254,12 @@ Deno.serve(async (request) => {
     const row = ((data || []) as Array<Record<string, unknown>>)[0] || null
     return json({
       connected: true,
-      coexistenceEnabled: true,
+      coexistenceEnabled,
       appId,
       wabaId,
       phoneNumberId,
       displayPhoneNumber: phone.display_phone_number || null,
-      onboardingEvent: body.sessionEvent || 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING',
+      onboardingEvent: body.sessionEvent,
       completedAt: row?.onboarding_completed_at || new Date().toISOString(),
       accessTokenExpiresAt: row?.access_token_expires_at || exchanged.expiresAt,
       webhookUrl: `${supabaseUrl}/functions/v1/meta-whatsapp-webhook`,

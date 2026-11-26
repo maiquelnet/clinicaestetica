@@ -68,7 +68,7 @@ Output: app/dist
 Passos:
 
 1. Confirme que o projeto Vercel está ligado ao repositório, usa a raiz do repositório como Root Directory e que `main` é a Production Branch.
-2. Configure `VITE_APP_ENV`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_META_APP_ID`, `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID` e `VITE_META_GRAPH_VERSION` nos ambientes corretos. O build falha se `VITE_APP_ENV` não corresponder ao ambiente Vercel.
+2. Configure `VITE_APP_ENV`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_META_APP_ID`, `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID` e `VITE_META_GRAPH_VERSION` nos ambientes corretos. Para disponibilizar número dedicado, configure também `VITE_META_CLOUD_API_SIGNUP_CONFIG_ID` conforme o [runbook do WhatsApp](./whatsapp-coexistencia.md). O build falha se `VITE_APP_ENV` não corresponder ao ambiente Vercel.
 3. Neste checkout, Preview e Production usam o mesmo Supabase de produção; não trate Preview como staging. Ative Deployment Protection e faça Preview apenas para o Sandbox do App Review até existir um backend isolado.
 4. Faça push da branch de homologação para obter Preview, valide o check/URL da Vercel e só promova depois dos checks de qualidade e da publicação coordenada das migrations/Edge Functions necessárias.
 5. Teste `https://www.esteticaschneider.com.br`, `/login`, `/dashboard` e `/cadastro-cliente`.
